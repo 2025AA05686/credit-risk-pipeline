@@ -65,6 +65,50 @@ Each step logs through `get_run_logger()` and publishes Prefect artifacts:
 `data-types`, `summary-statistics-numeric`, `summary-statistics-categorical`,
 `missing-value-imputation`, `normalization`, `preprocessing-summary`.
 
+## For teammates
+
+### Data dictionary
+
+| Column | Type after `preprocess()` | Description |
+|---|---|---|
+| `person_age` | int64 | Applicant age in years |
+| `person_income` | int64 | Annual income (very skewed: median 55,000, max 6,000,000) |
+| `person_home_ownership` | category | RENT, MORTGAGE, OWN, OTHER |
+| `person_emp_length` | float64 | Employment length in years |
+| `loan_intent` | category | EDUCATION, MEDICAL, VENTURE, PERSONAL, DEBTCONSOLIDATION, HOMEIMPROVEMENT |
+| `loan_grade` | category | Lender's risk grade, **ordered** A (lowest risk) to G (highest risk) |
+| `loan_amnt` | int64 | Loan amount requested |
+| `loan_int_rate` | float64 | Interest rate (%) |
+| `loan_status` | int64 | **Target**: 1 = default, 0 = non-default (21.8% default) |
+| `loan_percent_income` | float64 | Loan amount as a share of annual income |
+| `cb_person_default_on_file` | category | Past default on credit bureau file: Y or N |
+| `cb_person_cred_hist_length` | int64 | Length of credit history in years |
+
+### Encoding notes (EDA)
+
+- `loan_grade` has a natural order, so ordinal encoding (A=0 ... G=6) keeps that information; one-hot encoding would lose it.
+- `person_home_ownership` and `loan_intent` have no order: use one-hot encoding (`pd.get_dummies`).
+- `cb_person_default_on_file` is Y/N: map to 1/0.
+- Leave `loan_status` out of the feature set; it is the target.
+- `person_income` is heavily skewed, so a log scale reads better in histograms and boxplots.
+
+### Loading the clean data in a notebook
+
+Run from the repo folder after `pip install -r requirements.txt`:
+
+```python
+from data_prep import ingest, preprocess
+
+df = preprocess(ingest())   # 32,416 rows x 12 columns, 0 missing values, not scaled
+```
+
+The tasks start a temporary local Prefect server for a few seconds the first time. Alternatively, run `python pipeline.py` once and read `outputs/credit_risk_clean.csv`.
+
+### Adding your code
+
+- **Member 2:** create `eda.py` with a `@task` named `eda(df)`, import it in `pipeline.py` where marked, and add `matplotlib` and `seaborn` to `requirements.txt`. Call `matplotlib.use("Agg")` before importing pyplot so charts save without a display.
+- Never commit API keys or `.env` files; `outputs/` and `.env` are already in `.gitignore`.
+
 ## Notes for deployment (Member 3)
 
 - Entrypoint: `pipeline.py:credit_risk_pipeline`
