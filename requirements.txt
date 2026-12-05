@@ -1,0 +1,4 @@
+prefect>=3.4,<4
+pandas>=2.2,<3
+scikit-learn>=1.5,<2
+# Member 2 (EDA) adds: matplotlib, seaborn
