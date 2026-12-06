@@ -18,11 +18,12 @@ Lenders lose money when borrowers default. This project builds a data pipeline t
 
 ```
 data/credit_risk_dataset.csv   raw dataset
-data_prep.py                   Member 1: ingest(), preprocess(), normalize()   (Tasks 1.2, 1.3)
-eda.py                         Member 2: eda()                                  (Task 1.4)
+data_prep.py                   ingest(), preprocess(), normalize()   (Tasks 1.2, 1.3)
+eda.py                         eda()                                  (Task 1.4)
 pipeline.py                    Prefect flow that runs all tasks                 (Task 1.5)
 requirements.txt               Python dependencies
-outputs/                       created at run time (clean and scaled CSVs), not committed
+outputs/                       generated datasets, tables and evidence; not committed
+outputs/eda/                   EDA charts, tables, interpretations and report.html
 ```
 
 ## Function contract
@@ -38,12 +39,19 @@ outputs/                       created at run time (clean and scaled CSVs), not 
 
 Requires Python 3.11 or newer.
 
+The included `.python-version` selects Python 3.12 for version-manager users.
+Direct dependencies are pinned to the versions verified for this project.
+
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv          # Python 3.11+; do not use the macOS Python 3.9
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python pipeline.py
 ```
+
+For a temporary local server, leave `PREFECT_API_URL` unset (not an empty string).
+If you previously configured a server in your shell, run `unset PREFECT_API_URL`.
+Use a valid API URL when running against a local server or Prefect Cloud.
 
 To read the data from GitHub instead of the local file:
 
@@ -51,7 +59,7 @@ To read the data from GitHub instead of the local file:
 export DATA_SOURCE="https://raw.githubusercontent.com/2025AA05686/credit-risk-pipeline/main/data/credit_risk_dataset.csv"
 ```
 
-## Pre-processing steps (Member 1)
+## Pre-processing steps
 
 1. Data types: numeric columns validated, 4 text columns converted to `category`
 2. Summary statistics: numeric (`describe`) and categorical (unique, most frequent)
@@ -65,7 +73,41 @@ Each step logs through `get_run_logger()` and publishes Prefect artifacts:
 `data-types`, `summary-statistics-numeric`, `summary-statistics-categorical`,
 `missing-value-imputation`, `normalization`, `preprocessing-summary`.
 
-## For teammates
+The same numeric/categorical summaries, data types, imputation results and
+normalization ranges are saved as CSV tables in `outputs/` for report evidence.
+`loan_grade` is explicitly ordered A–G. Invalid target labels are rejected rather
+than imputed; preprocessing also supports input that already has no missing values.
+
+Run the data-contract regression checks with:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+### Preprocessing report evidence
+
+The verified local run produced 32,416 clean rows, zero missing cells and seven
+scaled features. All three tasks completed and all six artifacts were persisted.
+The verified environment is Python 3.12.16 with the direct versions in
+`requirements.txt`. Regression tests cover ordered grades, unchanged target and
+input frames, scaling ranges, already-clean input, and invalid labels.
+
+To regenerate local evidence (from the activated environment):
+
+```bash
+mkdir -p outputs
+python pipeline.py > outputs/pipeline_run.log 2>&1
+python scripts/preprocessing_evidence.py
+```
+
+Open `outputs/preprocessing_evidence.html` for the business problem, dataset description,
+preprocessing tables and captured run log. The script defaults to `outputs/pipeline_run.log`;
+use `--log /path/to/run.log` to choose another log. It generates HTML only, not a PNG.
+To capture an image, open the HTML report in a browser and take a screenshot. These are local
+execution evidence, not Cloud dashboard screenshots. Capture the deployed dashboard
+separately. `outputs/` is ignored by Git; generated evidence remains local.
+
+## Data reference
 
 ### Data dictionary
 
@@ -86,7 +128,7 @@ Each step logs through `get_run_logger()` and publishes Prefect artifacts:
 
 ### Encoding notes (EDA)
 
-- `loan_grade` has a natural order, so ordinal encoding (A=0 ... G=6) keeps that information; one-hot encoding would lose it.
+- `loan_grade` has an explicit categorical order A–G; ordinal encoding (A=0 ... G=6) represents that order numerically. One-hot encoding is also possible but does not explicitly represent the order.
 - `person_home_ownership` and `loan_intent` have no order: use one-hot encoding (`pd.get_dummies`).
 - `cb_person_default_on_file` is Y/N: map to 1/0.
 - Leave `loan_status` out of the feature set; it is the target.
@@ -104,12 +146,55 @@ df = preprocess(ingest())   # 32,416 rows x 12 columns, 0 missing values, not sc
 
 The tasks start a temporary local Prefect server for a few seconds the first time. Alternatively, run `python pipeline.py` once and read `outputs/credit_risk_clean.csv`.
 
-### Adding your code
+CSV does not preserve pandas categorical metadata. When loading the CSV, restore
+the grade order before using category codes:
 
-- **Member 2:** create `eda.py` with a `@task` named `eda(df)`, import it in `pipeline.py` where marked, and add `matplotlib` and `seaborn` to `requirements.txt`. Call `matplotlib.use("Agg")` before importing pyplot so charts save without a display.
-- Never commit API keys or `.env` files; `outputs/` and `.env` are already in `.gitignore`.
+```python
+import pandas as pd
+from data_prep import LOAN_GRADES
 
-## Notes for deployment (Member 3)
+df = pd.read_csv("outputs/credit_risk_clean.csv")
+df["loan_grade"] = df["loan_grade"].astype(
+    pd.CategoricalDtype(LOAN_GRADES, ordered=True)
+)
+```
+
+Use the unscaled clean data for charts and binning. Exclude `loan_status` from
+RandomForest inputs. For any held-out performance evaluation, split the raw data
+first and fit imputation/encoding on the training data only; the full-data EDA
+outputs are descriptive and are not a leakage-free model evaluation dataset.
+
+## Exploratory analysis
+
+`python pipeline.py` runs `eda(clean_df)` after preprocessing and normalization.
+The charts use the unscaled data; Matplotlib's `Agg` backend saves them without a display.
+Open `outputs/eda/report.html` to read the figures with their explanations and tables.
+
+The analysis includes:
+
+- Histograms of all seven numeric features, and counts for the four categorical fields and target.
+- A Pearson correlation matrix and heatmap, including the target for comparison.
+- Boxplots of interest rates by grade and income by loan status, grouped bars of mean loan amounts,
+  and an income-versus-loan scatter plot using a fixed sample of at most 3,000 rows.
+- `pd.cut` age and loan-to-income bands, with default rates and sample counts. Intervals include
+  their right endpoint; empty groups have no estimated rate.
+- Grade encoding A=0 through G=6, default history N=0/Y=1, and one-hot encoding for ownership
+  and loan purpose. The target is excluded from `encoded_features.csv`.
+- RandomForest impurity importance using 150 trees, minimum leaf size 5 and random seed 42.
+  One-hot importances are summed by original feature; the detailed values are also saved.
+
+Eight PNG figures and `interpretations.txt` accompany the report. The correlation, grouped
+loan amounts, binning, encoding and importance tables are saved as CSV files and published
+as Prefect markdown artifacts under `eda-*` keys. `eda-summary` contains the explanations.
+PNG files remain local; they are not uploaded to Prefect Cloud by this task.
+
+The forest is fitted to the full cleaned dataset to describe patterns. Its importance scores
+are not causal effects or held-out performance estimates. Median imputation can change
+distributions, and impurity importance can favor features with many possible values.
+
+Never commit API keys or `.env` files; `outputs/` and `.env` are already in `.gitignore`.
+
+## Deployment notes
 
 - Entrypoint: `pipeline.py:credit_risk_pipeline`
 - The CSV is in the repo, so a Prefect Managed run reads it from the cloned code; no raw URL needed.

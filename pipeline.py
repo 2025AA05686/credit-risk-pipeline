@@ -2,14 +2,14 @@
 Credit Risk data pipeline - Prefect flow.
 
 Run locally:   python pipeline.py
-Deployment:    entrypoint  pipeline.py:credit_risk_pipeline   (Member 3 adds the */2 * * * * schedule)
+Deployment:    entrypoint  pipeline.py:credit_risk_pipeline   (schedule: */2 * * * *)
 """
 
 from prefect import flow, get_run_logger
 
 from data_prep import ingest, normalize, preprocess
 
-# Member 2: add  `from eda import eda`  and call  eda(clean_df)  in the flow below.
+from eda import eda
 
 
 @flow(name="credit-risk-data-pipeline")
@@ -21,7 +21,7 @@ def credit_risk_pipeline() -> dict:
     clean_df = preprocess(raw_df)
     scaled_df = normalize(clean_df)
 
-    # eda(clean_df)   # Member 2 - Task 1.4 (uses unscaled data so bins and charts stay in real units)
+    eda(clean_df)  # Keep bins and chart axes in their original units.
 
     summary = {
         "rows_raw": len(raw_df),

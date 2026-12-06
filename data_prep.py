@@ -1,13 +1,13 @@
 """
-Member 1 - Data ingestion and pre-processing (Assignment Tasks 1.2 and 1.3)
+Data ingestion and pre-processing (Assignment Tasks 1.2 and 1.3)
 
 Business problem : predict whether a loan applicant will default (loan_status = 1)
 Dataset          : Credit Risk Dataset, Kaggle (laotse/credit-risk-dataset), 32,581 rows x 12 columns
 
-Function contract agreed with the team
+Function contract
 --------------------------------------
     ingest()        -> pd.DataFrame   raw data, schema checked
-    preprocess(df)  -> pd.DataFrame   cleaned and imputed, NOT scaled  (input for EDA, Member 2)
+    preprocess(df)  -> pd.DataFrame   cleaned and imputed, NOT scaled  (input for EDA)
     normalize(df)   -> pd.DataFrame   Min-Max scaled copy of the numeric features
 
 Every step writes to the Prefect run logger, and the key tables are published as
@@ -18,7 +18,11 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
+
+if sys.version_info < (3, 11):
+    raise RuntimeError("Python 3.11 or newer is required. Recreate .venv with Python 3.12.")
 
 import pandas as pd
 from prefect import get_run_logger, task
@@ -30,6 +34,7 @@ DEFAULT_DATA_PATH = BASE_DIR / "data" / "credit_risk_dataset.csv"
 OUTPUT_DIR = BASE_DIR / "outputs"
 
 TARGET = "loan_status"
+LOAN_GRADES = list("ABCDEFG")
 
 EXPECTED_COLUMNS = [
     "person_age",
@@ -112,10 +117,18 @@ def preprocess(df: pd.DataFrame) -> pd.DataFrame:
     # Step 1 - Data types --------------------------------------------------
     for col in NUMERIC_COLUMNS:
         df[col] = pd.to_numeric(df[col], errors="coerce")
+    if not df[TARGET].isin([0, 1]).all():
+        raise ValueError("loan_status must contain only 0 or 1; target labels must not be imputed")
     integer_columns = [c for c in NUMERIC_COLUMNS if pd.api.types.is_integer_dtype(df[c])]
     memory_before = df.memory_usage(deep=True).sum() / 1024**2
     for col in CATEGORICAL_COLUMNS:
         df[col] = df[col].astype("category")
+    invalid_grades = df["loan_grade"].notna() & ~df["loan_grade"].isin(LOAN_GRADES)
+    if invalid_grades.any():
+        raise ValueError("loan_grade must be one of A, B, C, D, E, F, G")
+    df["loan_grade"] = df["loan_grade"].astype(
+        pd.CategoricalDtype(categories=LOAN_GRADES, ordered=True)
+    )
     memory_after = df.memory_usage(deep=True).sum() / 1024**2
 
     dtypes_table = pd.DataFrame({"column": df.columns, "dtype": df.dtypes.astype(str).values})
@@ -195,7 +208,10 @@ def preprocess(df: pd.DataFrame) -> pd.DataFrame:
     for col in integer_columns:
         df[col] = df[col].round().astype("int64")
 
-    imputation_table = pd.DataFrame(imputation_rows)
+    imputation_table = pd.DataFrame(
+        imputation_rows,
+        columns=["column", "missing_before", "missing_pct", "median_used", "missing_after"],
+    )
     create_table_artifact(
         key="missing-value-imputation",
         table=_records(imputation_table),
@@ -222,10 +238,14 @@ def preprocess(df: pd.DataFrame) -> pd.DataFrame:
             f"| Values imputed (median) | {int(imputation_table['missing_before'].sum()):,} |\n"
             f"| Missing cells after imputation | {total_missing_after} |\n"
         ),
-        description="Member 1 pre-processing summary",
+        description="Pre-processing summary",
     )
 
     OUTPUT_DIR.mkdir(exist_ok=True)
+    dtypes_table.to_csv(OUTPUT_DIR / "data_types.csv", index=False)
+    numeric_summary.to_csv(OUTPUT_DIR / "summary_statistics_numeric.csv", index=False)
+    categorical_summary.to_csv(OUTPUT_DIR / "summary_statistics_categorical.csv", index=False)
+    imputation_table.to_csv(OUTPUT_DIR / "missing_value_imputation.csv", index=False)
     df.to_csv(OUTPUT_DIR / "credit_risk_clean.csv", index=False)
     logger.info(f"[PREPROCESS] Finished: {len(df):,} rows x {df.shape[1]} columns, saved outputs/credit_risk_clean.csv")
     return df
@@ -258,6 +278,7 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
     )
 
     OUTPUT_DIR.mkdir(exist_ok=True)
+    normalization_table.to_csv(OUTPUT_DIR / "normalization.csv", index=False)
     scaled.to_csv(OUTPUT_DIR / "credit_risk_scaled.csv", index=False)
     logger.info("[NORMALIZE] Finished, saved outputs/credit_risk_scaled.csv")
     return scaled

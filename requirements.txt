@@ -1,4 +1,6 @@
-prefect>=3.4,<4
-pandas>=2.2,<3
-scikit-learn>=1.5,<2
-# Member 2 (EDA) adds: matplotlib, seaborn
+# Direct dependency versions verified on Python 3.12.
+prefect==3.9.6
+pandas==2.3.3
+scikit-learn==1.9.1
+matplotlib==3.11.2
+seaborn==0.13.2
