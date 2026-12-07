@@ -17,12 +17,19 @@ Lenders lose money when borrowers default. This project builds a data pipeline t
 ## Project structure
 
 ```
-data/credit_risk_dataset.csv   raw dataset
+data/credit_risk_dataset.csv   raw dataset (32,581 rows x 12 columns)
 data_prep.py                   ingest(), preprocess(), normalize()   (Tasks 1.2, 1.3)
 eda.py                         eda()                                  (Task 1.4)
-pipeline.py                    Prefect flow that runs all tasks                 (Task 1.5)
-requirements.txt               Python dependencies
-outputs/                       generated datasets, tables and evidence; not committed
+pipeline.py                    Prefect flow + outputs/pipeline_summary.json (Task 1.5)
+prefect.yaml                   2-minute (120s) Prefect deployment + concurrency limit 1
+prefect_api.py                 Prefect built-in REST API adapter (PrefectClient) (Tasks 3.1, 3.2)
+api.py                         FastAPI service (/api/v1/* and /docs)  (Tasks 3.2, 3.3)
+scripts/preprocessing_evidence.py  HTML local preprocessing evidence builder
+tests/                         unittest suite (data prep, EDA, end-to-end flow, API)
+docs/                          checklist, deployment guide, API test docs, local screenshots
+.env.example                   template environment variables (never commit .env)
+requirements.txt               pinned Python dependencies
+outputs/                       generated CSVs, PNGs, logs, and HTML reports; not committed
 outputs/eda/                   EDA charts, tables, interpretations and report.html
 ```
 
@@ -78,7 +85,7 @@ normalization ranges are saved as CSV tables in `outputs/` for report evidence.
 `loan_grade` is explicitly ordered A–G. Invalid target labels are rejected rather
 than imputed; preprocessing also supports input that already has no missing values.
 
-Run the data-contract regression checks with:
+Run the full automated regression suite (data-prep contract, EDA boundaries, end-to-end Prefect flow, FastAPI endpoints, and Prefect API adapter):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -194,9 +201,36 @@ distributions, and impurity importance can favor features with many possible val
 
 Never commit API keys or `.env` files; `outputs/` and `.env` are already in `.gitignore`.
 
-## Deployment notes
+## API access (Sub-Objective 2)
 
-- Entrypoint: `pipeline.py:credit_risk_pipeline`
-- The CSV is in the repo, so a Prefect Managed run reads it from the cloned code; no raw URL needed.
-- Install dependencies from `requirements.txt` in the deployment.
+`prefect_api.py` wraps Prefect's built-in `PrefectClient` REST client (`PREFECT_API_URL` and optional `PREFECT_API_KEY`), and `api.py` exposes FastAPI endpoints under `/api/v1` with OpenAPI docs at `/docs`:
+
+| Endpoint | Purpose | Status codes |
+|---|---|---|
+| `GET /api/v1/health` | Service liveness, version, local summary & Prefect config state | `200` |
+| `GET /api/v1/pipeline/latest` | Latest persisted run summary (`outputs/pipeline_summary.json`) | `200` / `404` |
+| `GET /api/v1/eda/summary` | Correlations, RandomForest feature importance, encoding, notes | `200` / `404` |
+| `GET /api/v1/application-details` | Live Prefect `flow`, `deployment` (120s schedule, concurrency limit 1), `latest_flow_run`, `work_pool` / `workers`, `next_scheduled_run` | `200` / `503` |
+
+Run the API locally:
+
+```bash
+cp .env.example .env                # optional: edit PREFECT_API_URL / PREFECT_API_KEY
+uvicorn api:app --host 127.0.0.1 --port 8000
+```
+
+You can also query Prefect directly from the CLI:
+
+```bash
+PREFECT_API_URL=http://127.0.0.1:4200/api python prefect_api.py
+```
+
+See [docs/API_TESTING.md](docs/API_TESTING.md) for `curl` requests, observed `200`/`404`/`503` responses, and labeled local screenshots.
+
+## Deployment & evidence guides
+
+- Entrypoint & schedule: [`prefect.yaml`](prefect.yaml) defines deployment `credit-risk-data-pipeline/credit-risk-every-2-min` (`interval: 120` seconds, `concurrency_limit: 1`, `collision_strategy: ENQUEUE`, work pool `credit-risk-process-pool`).
+- Local Prefect server & Prefect Cloud setup (including pausing the schedule after a demo): [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- Rubric-to-evidence submission checklist: [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md).
+- Report template for final submission: [docs/REPORT_TEMPLATE.md](docs/REPORT_TEMPLATE.md).
 - Prefect Cloud free (Hobby) plan: 2 users and 500 serverless minutes a month. Run the 2-minute schedule only in planned windows and pause it otherwise.

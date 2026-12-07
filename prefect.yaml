@@ -1,0 +1,26 @@
+name: credit-risk-pipeline
+prefect-version: 3.9.6
+
+deployments:
+  - name: credit-risk-every-2-min
+    version: "1.0.0"
+    tags:
+      - credit-risk
+      - dataops
+      - assignment-1
+    description: >
+      Automated Credit Risk DataOps pipeline (ingestion, pre-processing,
+      normalization, and EDA) scheduled every 120 seconds.
+    entrypoint: pipeline.py:credit_risk_pipeline
+    parameters: {}
+    work_pool:
+      name: credit-risk-process-pool
+      work_queue_name: default
+      job_variables: {}
+    concurrency_limit:
+      limit: 1
+      collision_strategy: ENQUEUE
+    schedules:
+      - interval: 120
+        timezone: UTC
+        active: true
